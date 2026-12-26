@@ -22,11 +22,11 @@ Nearly 10 years later, it still runs great. The CPU is a bit slow by modern stan
 | Display | Working | 2160x1440, backlight control needs configuration |
 | WiFi | Working | Intel 8265, requires firmware-iwlwifi |
 | Bluetooth | Working | Intel, see [details below](#bluetooth) |
-| Audio | Partial | Only left speaker works |
+| Audio | Working | Right speaker needs a module option, see [Audio](#5-audio) |
 | Touchpad | Working | Needs configuration for tap-to-click |
-| Battery | Working | 40Wh, accurate reporting |
+| Battery | Working | 40Wh when new, accurate reporting |
 | USB-C | Working | Both ports, left supports charging |
-| Fingerprint | Not working | No Linux driver available |
+| Fingerprint | Not working | Experimental third-party driver exists: [threez/matebook-fingerprint](https://github.com/threez/matebook-fingerprint) (not tested here) |
 
 ## Essential Setup
 
@@ -55,19 +55,25 @@ EOF
 
 Restart X11 or reboot.
 
-### 3. Display Backlight
+### 3. Graphics and Display Backlight
 
-Fix brightness control:
+Use the `modesetting` driver, which is built into Xorg:
 
 ```bash
-sudo tee /etc/X11/xorg.conf.d/20-intel.conf << 'EOF'
+sudo tee /etc/X11/xorg.conf.d/30-intel.conf << 'EOF'
 Section "Device"
-    Identifier  "Intel Graphics"
-    Driver      "intel"
-    Option      "Backlight" "intel_backlight"
-    Option      "TearFree" "true"
+    Identifier  "Card0"
+    Driver      "modesetting"
 EndSection
 EOF
+```
+
+Avoid the old `intel` driver (`xserver-xorg-video-intel`). On Debian 13 it looks for `i965_dri.so`, which Mesa no longer ships, and GLX falls back to software rendering. If you followed an older version of this guide, remove `/etc/X11/xorg.conf.d/20-intel.conf`.
+
+Check that OpenGL is accelerated (`glxinfo` is in `mesa-utils`):
+
+```bash
+glxinfo -B | grep -E 'Accelerated|renderer'
 ```
 
 Install brightness control:
@@ -77,12 +83,37 @@ sudo apt install brightnessctl
 
 Then bind `brightnessctl set 10%+` and `brightnessctl set 10%-` to your brightness keys.
 
+For a wrapper that also shows a notification, see [backlight-ctl.sh](https://github.com/lidel/dotfiles/blob/master/bin/backlight-ctl.sh) in my dotfiles.
+
+`xbacklight` does not work with the `modesetting` driver (`No outputs have backlight property`).
+
 ### 4. WiFi Firmware
 
 ```bash
 sudo apt install firmware-iwlwifi
 sudo systemctl restart NetworkManager
 ```
+
+Avoid `swcrypto=1` in `/etc/modprobe.d/iwlwifi.conf`. It is often suggested as a workaround, but moves WiFi encryption from the card to the CPU.
+
+### 5. Audio
+
+Without this, only the left speaker works. The kernel includes a fix for this laptop (codec ALC298, subsystem `19e5:3201`), but does not enable it by default:
+
+```bash
+echo 'options snd-hda-intel model=huawei-mbx-stereo' | sudo tee /etc/modprobe.d/huawei-sound.conf
+sudo reboot
+```
+
+Test both sides (`speaker-test` is in `alsa-utils`):
+
+```bash
+speaker-test -c2 -t wav -l1
+```
+
+### 6. Performance Tuning
+
+See [performance.md](performance.md) for SSD TRIM on LUKS, compressed swap and CPU mitigations.
 
 ## Bluetooth
 
@@ -91,24 +122,25 @@ I also installed `blueman` and run `blueman-applet &` for a handy tray icon in i
 
 ### Bluetooth Troubleshooting
 
-Bluetooth registers itself as an USB device and default power saving settings may be too aggressive for wireless mouse and keyboard. In my case mouse was unable to wake up from autosuspend so for now I just disable it on boot:
+**Paired mouse does not reconnect until you search for it:** reconnecting works here with both of these in place. It is not clear which one matters, so try them one at a time.
 
-```bash
-# Prevents the Bluetooth USB card from autosuspending
-# Include this somewhere it gets called at boot, e.g. /etc/rc.local
+Make sure `KernelExperimental` is not enabled in `/etc/bluetooth/main.conf`, then reboot:
 
-BTUSB_DEV="8087:0a2b"
-BTUSB_BINDING="$(lsusb -d "$BTUSB_DEV" |
-  cut -f 1 -d : |
-  sed -e 's,Bus ,,' -e 's, Device ,/,' |
-  xargs -I {} udevadm info -q path -n /dev/bus/usb/{} |
-  xargs basename)"
-
-echo "Disabling autosuspend for Bluetooth USB device: $BTUSB_BINDING..."
-echo -1 > "/sys/bus/usb/devices/$BTUSB_BINDING/power/autosuspend_delay_ms"
+```ini
+#KernelExperimental = true
 ```
 
-If you are using TLP for power management, you may need to set `USB_AUTOSUSPEND=0` to prevent random outages of USB and Bluetooth. See [power-management-tlp.md](power-management-tlp.md) for details.
+Run a short scan at login, e.g. from `~/.xsession`:
+
+```bash
+(sleep 5 && bluetoothctl --timeout 5 scan on) &
+```
+
+**Mouse or keyboard drops out when idle:** USB autosuspend may be too aggressive for the Bluetooth adapter. Exclude it in TLP, e.g. in `/etc/tlp.d/02-matebook-optimization.conf`, then run `sudo tlp start`:
+
+```bash
+USB_EXCLUDE_BTUSB=1
+```
 
 ## Airplane Mode
 
@@ -142,7 +174,7 @@ Ensure Intel GPU runs at full speed on AC power. Check [power-management-tlp.md]
 
 ## Battery Life
 
-With TLP optimization on 9-year-old battery (86% health):
+With TLP optimization, measured when the battery was at 86% health (now about 75%, so expect less):
 
 | Usage | Hours | Power |
 |-------|-------|-------|
@@ -153,4 +185,4 @@ With TLP optimization on 9-year-old battery (86% health):
 | Compilation | 2-3 | 15-25W |
 
 ---
-*Tested with Debian 12 and kernel 6.x*
+*Tested with Debian 13 and kernel 6.12*

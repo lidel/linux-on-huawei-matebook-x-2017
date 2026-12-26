@@ -23,9 +23,12 @@ CPU_SCALING_GOVERNOR_ON_BAT=powersave
 
 # Intel CPU energy/performance bias
 # balance_performance: Slight bias towards performance
-# power: Strong bias towards power saving
+# balance_power: Slight bias towards power saving, still responsive
+# power: Strong bias towards power saving, slower to ramp up
+# Note: the performance governor on AC always forces "performance",
+# so the AC value only matters with the powersave governor
 CPU_ENERGY_PERF_POLICY_ON_AC=balance_performance
-CPU_ENERGY_PERF_POLICY_ON_BAT=power
+CPU_ENERGY_PERF_POLICY_ON_BAT=balance_power
 ```
 
 ### Platform Optimization Settings
@@ -34,9 +37,10 @@ Create `/etc/tlp.d/02-matebook-optimization.conf`:
 ```bash
 # Intel Turbo Boost
 # 1: Enable CPU to boost above base frequency
-# 0: Disable (saves 20-30% battery)
+# 0: Disable (cooler and longer battery life under load, but max 2.5 GHz
+#    instead of 3.1 GHz)
 CPU_BOOST_ON_AC=1
-CPU_BOOST_ON_BAT=0
+CPU_BOOST_ON_BAT=1
 
 # Intel HD 620 GPU frequency limits (MHz)
 # Reduce max frequency on battery to save power
@@ -52,6 +56,8 @@ INTEL_GPU_BOOST_FREQ_ON_AC=1000
 # PCIe Active State Power Management
 # default: Use BIOS defaults
 # powersupersave: Maximum power saving (may add latency)
+# Note: seen not taking effect on this laptop. Check on battery with:
+#   cat /sys/module/pcie_aspm/parameters/policy
 PCIE_ASPM_ON_AC=default
 PCIE_ASPM_ON_BAT=powersupersave
 
@@ -81,47 +87,29 @@ SOUND_POWER_SAVE_CONTROLLER=Y
 DISK_DEVICES="nvme0n1"
 # I/O scheduler: none is best for NVMe SSDs
 DISK_IOSCHED="none"
-# SATA/NVMe link power management
-# on: No power saving
-# auto: Allow device to enter low power states
-AHCI_RUNTIME_PM_ON_BAT=auto
-AHCI_RUNTIME_PM_ON_AC=on
-# Seconds before SATA/NVMe devices sleep when idle
-AHCI_RUNTIME_PM_TIMEOUT=10
 
 # USB autosuspend
 # 1: Enable USB device sleep when idle
-# 0: Disable (use 0 if Bluetooth mouse/keyboard has connectivity issues)
+# 0: Disable
 USB_AUTOSUSPEND=1
-# Blacklist problematic USB devices by ID (empty = none)
-USB_BLACKLIST=""
-
-# Platform power profile (kernel 5.14+)
-# performance: Maximum performance
-# balanced: Default balanced mode
-# low-power: Maximum power saving
-PLATFORM_PROFILE_ON_AC=performance
-PLATFORM_PROFILE_ON_BAT=low-power
+# Uncomment if a Bluetooth mouse/keyboard has connectivity issues
+#USB_EXCLUDE_BTUSB=1
+# Exclude problematic USB devices by ID
+#USB_DENYLIST="1111:2222"
 ```
+
+`PLATFORM_PROFILE_*` and `AHCI_*` settings do nothing here: the firmware exposes no platform profiles, and there is no SATA controller.
 
 
 ### Intel Graphics Driver Optimization
 
 Create `/etc/modprobe.d/i915.conf`:
 ```bash
-# Panel Self Refresh - display keeps image without GPU refresh
-options i915 enable_psr=1
-
-# Frame Buffer Compression - compress display data in memory
-options i915 enable_fbc=1
-
-# GuC/HuC firmware - offload scheduling to GPU firmware
-# 2 = Enable GuC for submission and HuC
+# 2 = load HuC firmware (used by some video encoding modes)
 options i915 enable_guc=2
-
-# RC6 GPU sleep states - GPU enters low power when idle
-options i915 enable_rc6=1
 ```
+
+Other options are best left at kernel defaults. `enable_rc6` no longer exists in current kernels.
 
 Then update initramfs:
 ```bash
